@@ -105,7 +105,9 @@ async function boot(): Promise<void> {
   }
 
   let renderedDay = '';
-  function render(): void {
+  /** keepScroll: 同じ画面の描き直し（データの更新・同期）では、見ていた位置を保つ。画面を移ったときだけ一番上へ */
+  function render(keepScroll = false): void {
+    const y = window.scrollY;
     renderedDay = new Date().toDateString();
     const route = parseHash(location.hash);
     ctx.route = route;
@@ -131,14 +133,14 @@ async function boot(): Promise<void> {
     clear(view);
     view.appendChild(el);
     renderTabs(route.path);
-    window.scrollTo(0, 0);
+    window.scrollTo(0, keepScroll ? y : 0);
   }
 
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', () => render());
   // データや同期状態が変わったら、入力中でない画面だけ描き直す
   const rerenderIfIdle = () => {
     if (['/add', '/edit', '/login', '/handoff', '/budget', '/recurring', '/debts', '/receipt', '/goals'].includes(ctx.route?.path ?? '')) return;
-    render();
+    render(true);
   };
   store.subscribe(rerenderIfIdle);
   let lastStatus = '';

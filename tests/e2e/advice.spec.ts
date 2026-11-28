@@ -39,6 +39,16 @@ test.describe('改善アドバイス（F23）', () => {
       };
     }));
     expect(saved).toBe(11); // 1 件だけ、「立たない」
+
+    // 下のほうのアドバイスで押しても、画面が一番上に戻らない（見ていた位置のまま）
+    const last = list.getByTestId('advice').last();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(last).toBeInViewport();
+    const before = await page.evaluate(() => window.scrollY);
+    expect(before).toBeGreaterThan(100);
+    await last.getByTestId('advice-yes').tap();
+    await expect(last.getByTestId('advice-yes')).toHaveAttribute('aria-pressed', 'true');
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThan(5);
   });
 
   test('記録が少ない月初は何も出さない（サマリには「特にない」）', async ({ page }) => {
