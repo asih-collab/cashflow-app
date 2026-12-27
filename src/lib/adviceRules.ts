@@ -451,6 +451,25 @@ export const MONTHLY_LIMITS = {
   highRate: 12,
 } as const;
 
+/** 来月の予算の案（budgetPlan.ts） */
+export const BUDGET_PLAN: { reserveRatio: number; irregularMax: number; oneOffMin: number; essentialKeep: number; keepDefault: number; keep: Record<string, number> } = {
+  /** 使える額のうち、予備として残す割合 */
+  reserveRatio: 0.05,
+  /** たまにしかない出費を「いつもの使い方」に数える上限（1 か月あたり） */
+  irregularMax: 10000,
+  /** 一度きりの出費として理由に出す最小額 */
+  oneOffMin: 10000,
+  /** これ以上の割合を残す中分類は「暮らしに要る分」として守る */
+  essentialKeep: 0.8,
+  /** 足りないとき、いつもの何割まで残すか（中分類の名前ごと。小さいほど先に減る） */
+  keepDefault: 0.5,
+  keep: {
+    食料品: 0.85, 日用雑貨: 0.8, 消耗品: 0.8, 病院: 1, 薬: 1, '電車・バス': 0.9, ガソリン: 0.9,
+    外食: 0.4, カフェ: 0.4, コンビニ: 0.5, 飲み会: 0.4, デート: 0.5, プレゼント: 0.5, タクシー: 0.3,
+    ゴルフ: 0.3, ゲーム: 0.3, '映画・音楽': 0.4, 衣服: 0.3, 美容院: 0.6, その他: 0.3,
+  },
+};
+
 const W = 4.3; // 1 か月の週の数
 
 /** 先月の収支（赤字・黒字の使い道） */
@@ -466,6 +485,16 @@ function mBalance(r: MonthlyReport): Advice[] {
     }];
   }
   if (r.balance >= MONTHLY_LIMITS.balanceMin) {
+    // 来月の予算が収入に収まらないなら、黒字はまずその穴埋めに（返済や貯金に回してから足りなくならないように）
+    const short = r.plan.income > 0 ? Math.max(0, -r.plan.left) : 0;
+    const rest = r.balance - short;
+    if (short > 0) {
+      return [{
+        rule: 'm_surplus', key: key('m_surplus'), level: 'good', priority: 80, href: '#/summary',
+        title: `${r.period.label}は ${yen(r.balance)} の黒字でした`,
+        body: `ただ、来月は収入だけでは ${yen(short)} 足りない見込みです。手元に残っていれば、まずその分を取り分けておきましょう。${rest > 0 ? `残りの ${yen(rest)} は${r.topDebt && r.topDebt.rate >= MONTHLY_LIMITS.highRate ? `${r.topDebt.name}（年 ${r.topDebt.rate}%）の繰り上げ返済` : '貯金'}に回せます。` : 'それでも足りない分は、来月の予定を見直しましょう。'}`,
+      }];
+    }
     const d = r.topDebt;
     if (d && d.rate >= MONTHLY_LIMITS.highRate) {
       const amt = Math.min(r.balance, d.balance);

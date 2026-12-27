@@ -26,8 +26,26 @@ test.describe('月終わりのふり返りと来月の見通し', () => {
     await expect(page.getByTestId('report-tips').getByTestId('advice').first()).toBeVisible();
     await expect(page.getByTestId('report-tips')).toContainText('12 月は忘年会'); // 来月（11/25〜12/24）の季節の情報
     await expect(page.getByTestId('report-line-食費')).toContainText('案 ¥58,000');
+    await expect(page.getByTestId('report-plan-total')).toHaveText('¥58,000');
+    await expect(page.getByTestId('report-plan')).toContainText('来月の収入が分からない');
+
+    // 給料と家賃を登録すると、収入に収まる案になる（使える額 50,000 − 予備）
+    for (const [name, amount, cat, income] of [['給料', '200000', '給与', true], ['家賃', '150000', '家賃', false]] as const) {
+      await page.goto('./#/recurring?id=new');
+      if (income) await page.getByTestId('rule-income').tap();
+      await page.getByTestId('rule-name').fill(name);
+      await page.getByTestId('rule-amount').fill(amount);
+      await page.getByTestId('rule-day').selectOption('25');
+      await page.getByTestId('rule-category').selectOption({ label: cat });
+      await page.getByTestId('rule-save').tap();
+      await expect(page.getByTestId('rule-list')).toBeVisible();
+    }
+    await page.goto('./#/report');
+    await expect(page.getByTestId('report-plan-note')).toContainText('収入に収まっています');
+    await expect(page.getByTestId('report-plan-total')).toHaveText('¥48,000');
+    await expect(page.getByTestId('report-line-食費')).toContainText('案 ¥48,000');
     await page.getByTestId('report-apply-budget').tap();
-    await expect(page.getByTestId('report-line-食費')).toContainText('¥58,000');
+    await expect(page.getByTestId('report-line-食費')).toContainText('¥48,000');
     await expect(page.getByTestId('report-apply-budget')).toHaveCount(0);
 
     // 一度開いたらホームの知らせは消える。サマリからはいつでも開ける

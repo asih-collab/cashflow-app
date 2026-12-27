@@ -8,7 +8,7 @@
 | 層 | 技術 | 場所 |
 |---|---|---|
 | UI | HTML / CSS / TypeScript（フレームワークなし、依存最小） | `src/ui/`（`views/` に画面、`dom.ts` は小さなヘルパー） |
-| ロジック | 純粋な TypeScript（テスト対象） | `src/lib/`（`period` 予算期間、`stats` 集計・日別、`budget` 予算と残額、`recurring` 毎月の自動計上、`summary` 月次サマリ、`categories` 初期セットと並び、`store` データ操作、`sync` 同期、`supabase` 最小クライアント、`db` IndexedDB） |
+| ロジック | 純粋な TypeScript（テスト対象） | `src/lib/`（`period` 予算期間、`stats` 集計・日別、`budget` 予算と残額、`budgetPlan` 来月の予算の案、`recurring` 毎月の自動計上、`summary` 月次サマリ、`categories` 初期セットと並び、`store` データ操作、`sync` 同期、`supabase` 最小クライアント、`db` IndexedDB） |
 | オフライン | 自前の Service Worker | `src/sw.js`（テンプレート）→ `scripts/build-sw.mjs` が `dist/sw.js` を生成 |
 | データ | IndexedDB（端末が正）+ Supabase（Postgres, RLS） | `supabase/migrations/`、`supabase/README.md` |
 | 通知 | Web プッシュ。Edge Function `notify`（`supabase/functions/notify/`、WebCrypto だけで暗号化と署名）を pg_cron が毎日呼ぶ。端末側は `src/lib/push.ts` と `src/sw.js` の push イベント | `scripts/setup-push.mjs` で鍵・配備・予定を反映 |

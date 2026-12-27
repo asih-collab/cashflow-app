@@ -79,6 +79,15 @@ describe('月終わりのふり返り', () => {
     expect(counted.forecast.fixed).toBe(r.forecast.fixed); // ルールで数えた分は二重にしない
     expect(r.events).toEqual([{ label: 'カードAの一括返済', amount: 100000, kind: 'debt' }, { label: '旅行資金への入金', amount: 50000, kind: 'goal' }]);
 
+    // 毎月手で入れている固定費（機種代金など）は、直近 2 期間とも手入力があれば固定費の見込みに入る
+    const phone = buildMonthlyReport({ ...base, transactions: [...t, tx('2026-10-10', 9000, '携帯'), tx('2026-11-10', 9000, '携帯')], budgets: [] })!;
+    expect(phone.forecast.fixed).toBe(r.forecast.fixed + 9000);
+    // 来月の予定が多くて収入に収まらないときは、足りないと分かり、黒字はまず穴埋めにすすめる
+    const over = buildMonthlyReport({ ...base, transactions: [...t, tx('2026-12-10', 250000, '飲み会')], budgets: [] })!;
+    expect(over.plan.left).toBeLessThan(0);
+    expect(over.upcoming[0]).toEqual({ date: '2026-12-10', name: '飲み会', amount: 250000 });
+    expect(over.tips.find((x) => x.rule === 'm_surplus')!.body).toContain('収入だけでは');
+
     const rules = r.tips.map((x) => x.rule);
     expect(rules).toContain('m_over_budget'); // 食費・交際費が予算超え
     expect(rules).toContain('m_events');

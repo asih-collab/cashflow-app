@@ -10,6 +10,7 @@ import { parseDate, periodFor, shiftPeriod, toDateString, type Period } from './
 import { monthInPeriod } from './recurring';
 import { pendingLumps } from './debt';
 import { goalLabel, goalStatus } from './goal';
+import { planBudget, type BudgetPlan, type PlanSub } from './budgetPlan';
 import { MONTHLY_LIMITS, MONTHLY_TIPS } from './adviceRules';
 
 export interface ParentLine {
@@ -21,10 +22,12 @@ export interface ParentLine {
   budget: number | null;
   /** その前の期間の実績（記録がなければ null） */
   prev: number | null;
-  /** 来月の見込み（直近 3 期間の重み付き平均: 新しい順に 3:2:1） */
+  /** 今のままの来月の見込み（budgetPlan.ts。もう記録してある予定を含む） */
   predicted: number;
-  /** 来月の予算の案（見込みを 1,000 円単位に切り上げ） */
+  /** 来月の予算の案（収入に収まるように割り振った額。1,000 円単位） */
   suggested: number;
+  /** 案の理由 */
+  reason: string;
   /** 来月の予算がもうあれば、その額 */
   nextBudget: number | null;
 }
@@ -56,6 +59,10 @@ export interface MonthlyReport {
   /** 固定費のサブスク（自動記録のルール） */
   subscriptions: { name: string; amount: number }[];
   forecast: { income: number; fixed: number; variable: number; balance: number };
+  /** 来月の予算の案と、収入に収まるか */
+  plan: BudgetPlan;
+  /** 来月の期間の、まだ先の変動費の予定（金額の大きい順。収まらないときに動かす候補） */
+  upcoming: { date: string; name: string; amount: number }[];
   /** 来月の一括返済・貯金の入金の予定（見込みの収支には入れない。ボーナスなどから払う前提のため） */
   events: PlannedEvent[];
   /** 金利の一番高い借入（年率） */
@@ -106,27 +113,8 @@ export function buildMonthlyReport(input: {
   const variable = s.variableTotal;
   const income = s.incomeTotal;
 
-  // 大分類ごとの実績と見込み
-  const spent = [period, prev, prev2].map((p) => (hasData(p) ? spentByParent(tx, categories, p) : null));
-  const budgetOf = (pStart: string, id: string) => input.budgets.find((b) => !b.deleted_at && b.period_start === pStart && b.category_id === id)?.amount ?? null;
-  const lines: ParentLine[] = [];
-  for (const c of budgetableParents(categories)) {
-    const vals = spent.map((m) => (m ? m.get(c.id) ?? 0 : null));
-    const weights = [3, 2, 1];
-    let w = 0, sum = 0;
-    vals.forEach((v, i) => { if (v !== null) { sum += v * weights[i]!; w += weights[i]!; } });
-    const predicted = w > 0 ? Math.round(sum / w) : 0;
-    const budget = budgetOf(period.start, c.id);
-    if (vals[0] === 0 && predicted === 0 && !budget) continue;
-    lines.push({
-      id: c.id, name: c.name, actual: vals[0] ?? 0, budget, prev: vals[1] ?? null, predicted,
-      suggested: Math.ceil(predicted / 1000) * 1000, nextBudget: budgetOf(next.start, c.id),
-    });
-  }
-  lines.sort((a, b) => b.actual - a.actual);
-
-  // 使わない日・土日の割合
   const byId = new Map(categories.map((c) => [c.id, c]));
+  // 使わない日・土日の割合
   const isVariable = (t: Transaction) => t.type === 'expense' && (byId.get(t.category_id ?? '')?.kind ?? 'variable') === 'variable';
   const varTx = tx.filter((t) => isVariable(t) && t.date >= period.start && t.date <= period.end);
   const spendDays = new Set(varTx.map((t) => t.date));
@@ -163,7 +151,57 @@ export function buildMonthlyReport(input: {
     if (t.type === 'income') fIncome += t.amount;
     else if ((byId.get(t.category_id ?? '')?.kind ?? 'variable') !== 'variable') fFixed += t.amount;
   }
-  const fVariable = lines.reduce((a, l) => a + l.predicted, 0);
+  // 毎月手で入れている固定費（機種代金など）: 直近 2 期間とも手入力があれば、ルールとの差を足す
+  const inP = (t: Transaction, p: Period) => t.date >= p.start && t.date <= p.end;
+  const fixedTx = tx.filter((t) => t.type === 'expense' && ['fixed', 'semi_fixed'].includes(byId.get(t.category_id ?? '')?.kind ?? ''));
+  const amt = (xs: Transaction[]) => xs.reduce((a, t) => a + t.amount, 0);
+  for (const id of new Set(fixedTx.filter((t) => t.source !== 'recurring').map((t) => t.category_id))) {
+    const mine = fixedTx.filter((t) => t.category_id === id);
+    const manual = (p: Period) => mine.some((t) => t.source !== 'recurring' && inP(t, p));
+    const usual = manual(period) && manual(prev) ? Math.min(amt(mine.filter((t) => inP(t, period))), amt(mine.filter((t) => inP(t, prev)))) : 0;
+    const auto = input.rules.filter((r) => counted.has(r.id) && r.category_id === id).reduce((a, r) => a + r.amount, 0)
+      + amt(mine.filter((t) => t.source === 'recurring' && inP(t, next) && !counted.has(t.recurring_rule_id ?? '')));
+    fFixed += Math.max(usual - auto, amt(mine.filter((t) => t.source !== 'recurring' && inP(t, next))), 0);
+  }
+
+  // 大分類ごとの実績・見込み・予算の案（中分類ごとに考えて、大分類にまとめる）
+  // 記録を始めた期間は、半分以上記録があるときだけ「いつもの使い方」に使う
+  const mid = (p: Period) => toDateString(new Date(parseDate(p.start).getFullYear(), parseDate(p.start).getMonth(), parseDate(p.start).getDate() + Math.floor(p.totalDays / 2)));
+  const usable = [true, firstDate <= mid(prev), firstDate <= mid(prev2)];
+  const budgetOf = (pStart: string, id: string) => input.budgets.find((b) => !b.deleted_at && b.period_start === pStart && b.category_id === id)?.amount ?? null;
+  const parents = budgetableParents(categories);
+  const subs = new Map<string, PlanSub>();
+  for (const t of tx) {
+    if (!isVariable(t)) continue;
+    const i = [period, prev, prev2].findIndex((p) => inP(t, p));
+    if (i < 0 && !inP(t, next)) continue;
+    const c = byId.get(t.category_id ?? '');
+    const x = subs.get(t.category_id ?? '') ?? { parentId: c?.parent_id ?? c?.id ?? '', name: c?.name ?? '未分類', history: usable.map((u) => (u ? 0 : null)), committed: 0 };
+    if (i < 0) x.committed += t.amount;
+    else if (x.history[i] !== null && x.history[i] !== undefined) x.history[i]! += t.amount;
+    subs.set(t.category_id ?? '', x);
+  }
+  const fixedBudgets = new Map<string, number>();
+  for (const c of parents) { const b = budgetOf(next.start, c.id); if (b !== null) fixedBudgets.set(c.id, b); }
+  const plan = planBudget({ income: fIncome, fixed: fFixed, subs: [...subs.values()], fixedBudgets });
+  const spent = spentByParent(tx, categories, period);
+  const spentPrev = hasData(prev) ? spentByParent(tx, categories, prev) : null;
+  const lines: ParentLine[] = [];
+  for (const c of parents) {
+    const l = plan.lines.find((x) => x.parentId === c.id);
+    const budget = budgetOf(period.start, c.id);
+    const nextBudget = fixedBudgets.get(c.id) ?? null;
+    if (!l && !budget && nextBudget === null) continue;
+    lines.push({
+      id: c.id, name: c.name, actual: spent.get(c.id) ?? 0, budget, prev: spentPrev ? spentPrev.get(c.id) ?? 0 : null,
+      predicted: l?.predicted ?? 0, suggested: l?.suggested ?? 0, reason: l?.reason ?? '最近の記録なし', nextBudget,
+    });
+  }
+  lines.sort((a, b) => (b.nextBudget ?? b.suggested) - (a.nextBudget ?? a.suggested) || b.actual - a.actual);
+  const todayStr = toDateString(today);
+  const upcoming = tx.filter((t) => isVariable(t) && inP(t, next) && t.date > todayStr).sort((a, b) => b.amount - a.amount)
+    .map((t) => ({ date: t.date, name: byId.get(t.category_id ?? '')?.name ?? '未分類', amount: t.amount }));
+  const fVariable = plan.lines.reduce((a, l) => a + l.predicted, 0);
 
   // 来月の一括返済・貯金の入金の予定（予定の月 = 来月の期間の最終日の月）
   const eventMonth = next.end.slice(0, 7);
@@ -184,7 +222,7 @@ export function buildMonthlyReport(input: {
     habits: [...habitMap.values()].sort((a, b) => b.count - a.count),
     subscriptions,
     forecast: { income: fIncome, fixed: fFixed, variable: fVariable, balance: fIncome - fFixed - fVariable },
-    events,
+    plan, upcoming, events,
     topDebt: debts[0] ? { name: debts[0].name, rate: debts[0].annual_rate, balance: debts[0].balance } : null,
     goals: goals.map((g) => {
       const st = goalStatus(g, tx, input.rules, today);
