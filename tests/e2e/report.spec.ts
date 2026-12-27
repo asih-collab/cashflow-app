@@ -40,6 +40,23 @@ test.describe('月終わりのふり返りと来月の見通し', () => {
       await page.getByTestId('rule-save').tap();
       await expect(page.getByTestId('rule-list')).toBeVisible();
     }
+    // 予算がまだの期間のホーム: 先の予定は平均に混ぜず、1 日に使っていい額は収入と固定費から出す
+    await page.goto('./#/budget?p=2026-10-25');
+    await page.getByTestId('budget-食費').fill('60000');
+    await page.getByTestId('budget-食費').blur();
+    await expect(page.getByTestId('budget-total')).toHaveText('¥60,000');
+    await page.goto('./#/');
+    await expect(page.getByTestId('no-budget')).toContainText('1日に使っていい額は ¥1,724'); // 50,000 ÷ 残り 29 日
+    await page.goto('./#/add?date=2026-12-10');
+    await tapDigits(page, '29000');
+    await page.getByTestId('cat-デート').tap();
+    await page.getByTestId('save').tap();
+    await expect(page.getByTestId('avg-so-far')).toHaveText('¥0');
+    await expect(page.getByTestId('planned-spend')).toHaveText('¥29,000');
+    await expect(page.getByTestId('no-budget')).toContainText('1日に使っていい額は ¥724');
+    await page.getByTestId('toast').getByText('取り消す').tap();
+    await expect(page.getByTestId('no-budget')).toContainText('¥1,724');
+
     await page.goto('./#/report');
     await expect(page.getByTestId('report-plan-note')).toContainText('収入に収まっています');
     await expect(page.getByTestId('report-plan-total')).toHaveText('¥48,000');

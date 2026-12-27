@@ -43,6 +43,10 @@ export function renderHome(ctx: AppContext): HTMLElement {
   // 主役: 予算があれば「今月あと使える額」、なければ今月の変動費合計
   const bs = budgetStatus(store.budgets, store.transactions, store.categories, period);
   const shown = bs.hasBudget ? bs.remaining : stats.variableTotal;
+  // 予算がないとき: 今日までに使った分と、先の日付で記録した予定を分ける（平均に予定を混ぜない）
+  const today = toDateString(now);
+  const spentToDate = bs.hasBudget ? 0 : statsFor(store.transactions.filter((t) => t.date <= today), store.categories, period).variableTotal;
+  const planned = stats.variableTotal - spentToDate;
   const digits = String(Math.abs(shown)).length;
   const totalText = yen(Math.abs(shown)).replace(/^¥/, '');
   root.appendChild(
@@ -58,8 +62,8 @@ export function renderHome(ctx: AppContext): HTMLElement {
             h('span', null, 'BUDGET', h('b', null, yen(bs.totalBudget))),
           )
         : h('div', { class: 'sub' },
-            h('span', null, 'COUNT', h('b', null, String(stats.expenseCount))),
-            h('span', null, 'PER DAY', h('b', null, yen(perDaySoFar(stats.variableTotal, period)))),
+            h('span', null, '1日平均（実績）', h('b', { 'data-testid': 'avg-so-far' }, yen(perDaySoFar(spentToDate, period)))),
+            planned > 0 ? h('span', null, '先の予定', h('b', { 'data-testid': 'planned-spend' }, yen(planned))) : null,
             h('span', null, 'INCOME', h('b', { 'data-testid': 'income-total', class: 'is-income' }, `+${yen(stats.incomeTotal)}`)),
           ),
       h('div', { class: 'progress', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.round((elapsed / period.totalDays) * 100)}%` })),
@@ -75,6 +79,17 @@ export function renderHome(ctx: AppContext): HTMLElement {
       h('a', { class: 'btn primary big', href: '#/add', 'data-testid': 'go-add', style: 'text-decoration:none' }, icon('add'), '記録する'),
     ),
   );
+
+  // 前は予算を決めていたのに、今の期間の予算がまだ: 収入と固定費から、1 日に使っていい額だけでも出す
+  if (!bs.hasBudget && store.budgets.length > 0) {
+    const rep = store.monthlyReport(now);
+    const plan = rep && rep.next.start === period.start ? rep.plan : null;
+    const left = plan && plan.income > 0 ? plan.available - stats.variableTotal : null;
+    root.appendChild(h('a', { class: 'banner' + (left !== null && left < 0 ? ' warn' : ''), href: plan ? '#/report' : '#/budget', 'data-testid': 'no-budget', style: 'display:block;text-decoration:none;margin-top:12px' },
+      h('b', null, left === null ? '今の期間の予算がまだありません' : `1日に使っていい額は ${yen(Math.max(0, Math.floor(left / period.daysLeft)))}`),
+      h('div', { class: 'small' }, left === null ? '予算を決めると、あと使える額と 1 日あたりの額が出ます。'
+        : `収入から固定費を引いた ${yen(plan!.available)} に対して、予定も含めて ${yen(stats.variableTotal)} を記録済み（${left < 0 ? `${yen(-left)} 超過` : `残り ${yen(left)}`}）。今の期間の予算がまだないので、案を見て決めましょう。`)));
+  }
 
   // 今日の気づき（その人の記録から、今日・昨日のこと）
   const daily = renderDailyAdviceList(store, 'home-daily');
